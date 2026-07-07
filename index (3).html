@@ -1,0 +1,1532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>KRIN GROUP ISR — Drone Intelligence Platform</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@300;400;600;700;800;900&family=Share+Tech+Mono&family=Rajdhani:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<style>
+  :root {
+    --amber: #3b82f6;
+    --amber-dim: #1d4ed8;
+    --amber-bright: #60a5fa;
+    --green: #22c55e;
+    --red: #ef4444;
+    --bg: #04060a;
+    --surface: #0a0e16;
+    --surface2: #101623;
+    --border: #22304a;
+    --text: #eef2f8;
+    --text-dim: #7d8aa0;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Rajdhani', sans-serif;
+    overflow-x: hidden;
+    cursor: crosshair;
+  }
+  .mono { font-family: 'Share Tech Mono', monospace; }
+  .display { font-family: 'Barlow Condensed', sans-serif; }
+
+  /* Scanline overlay */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px);
+    pointer-events: none; z-index: 9999;
+  }
+
+  /* Grid background */
+  .grid-bg {
+    background-image:
+      linear-gradient(rgba(30,45,61,0.4) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(30,45,61,0.4) 1px, transparent 1px);
+    background-size: 40px 40px;
+  }
+
+  /* Noise texture */
+  .noise::after {
+    content: '';
+    position: absolute; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+    pointer-events: none; opacity: 0.4; z-index: 0;
+  }
+
+  /* Amber glow */
+  .amber-glow { box-shadow: 0 0 20px rgba(59,130,246,0.15), 0 0 40px rgba(59,130,246,0.05); }
+  .amber-glow-text { text-shadow: 0 0 20px rgba(59,130,246,0.5); }
+  .green-dot { box-shadow: 0 0 6px #22c55e; }
+  .red-dot { box-shadow: 0 0 6px #ef4444; }
+
+  /* Drone card */
+  .drone-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    position: relative;
+    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .drone-card::before {
+    content: '';
+    position: absolute; top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--amber), transparent);
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+  .drone-card:hover::before { opacity: 1; }
+  .drone-card:hover {
+    border-color: var(--amber-dim);
+    transform: translateY(-3px);
+    box-shadow: 0 8px 30px rgba(59,130,246,0.12), 0 0 0 1px rgba(59,130,246,0.1);
+  }
+  .drone-card.selected {
+    border-color: var(--amber);
+    box-shadow: 0 0 30px rgba(59,130,246,0.2), 0 0 0 1px rgba(59,130,246,0.3);
+  }
+  .drone-card.selected::before { opacity: 1; }
+
+  /* Corner decorations */
+  .corner-tl::before, .corner-br::after {
+    content: '';
+    position: absolute;
+    width: 12px; height: 12px;
+    border-color: var(--amber);
+    border-style: solid;
+  }
+  .corner-tl::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+  .corner-br::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+
+  /* Spec bar */
+  .spec-bar {
+    height: 4px;
+    background: var(--border);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+  .spec-bar-fill {
+    height: 100%;
+    border-radius: 2px;
+    background: linear-gradient(90deg, var(--amber-dim), var(--amber));
+    transition: width 1s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  /* Status badge */
+  .status-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 8px;
+    border-radius: 2px;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .badge-active { background: rgba(34,197,94,0.1); border: 1px solid rgba(34,197,94,0.3); color: #22c55e; }
+  .badge-limited { background: rgba(59,130,246,0.1); border: 1px solid rgba(59,130,246,0.3); color: var(--amber); }
+  .badge-dev { background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3); color: #ef4444; }
+
+  /* Tag */
+  .tag {
+    background: rgba(59,130,246,0.08);
+    border: 1px solid rgba(59,130,246,0.2);
+    color: var(--amber);
+    padding: 2px 8px;
+    font-size: 11px;
+    font-family: 'Share Tech Mono', monospace;
+    border-radius: 2px;
+    letter-spacing: 0.05em;
+  }
+
+  /* Modal */
+  .modal-overlay {
+    display: none;
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.85);
+    backdrop-filter: blur(4px);
+    z-index: 1000;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal-box {
+    background: var(--surface);
+    border: 1px solid var(--amber-dim);
+    width: 90%; max-width: 760px;
+    max-height: 85vh;
+    overflow-y: auto;
+    position: relative;
+    animation: modalIn 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+  @keyframes modalIn {
+    from { opacity: 0; transform: scale(0.96) translateY(10px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+  }
+  .modal-box::-webkit-scrollbar { width: 4px; }
+  .modal-box::-webkit-scrollbar-track { background: var(--surface2); }
+  .modal-box::-webkit-scrollbar-thumb { background: var(--amber-dim); }
+
+  /* Recommendation card */
+  .rec-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    position: relative;
+    overflow: hidden;
+    animation: fadeSlideUp 0.5s cubic-bezier(0.4, 0, 0.2, 1) both;
+  }
+  .rec-card::before {
+    content: '';
+    position: absolute; left: 0; top: 0; bottom: 0;
+    width: 3px;
+    background: linear-gradient(180deg, var(--amber), var(--amber-dim));
+  }
+  @keyframes fadeSlideUp {
+    from { opacity: 0; transform: translateY(20px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Input fields */
+  .field-input {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: 'Rajdhani', sans-serif;
+    font-size: 15px;
+    padding: 10px 14px;
+    width: 100%;
+    transition: border-color 0.2s;
+    border-radius: 0;
+    outline: none;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  .field-input:focus { border-color: var(--amber-dim); }
+  .field-input option { background: var(--surface2); }
+
+  /* CTA button */
+  .btn-primary {
+    background: var(--amber);
+    color: #000;
+    font-family: 'Barlow Condensed', sans-serif;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    padding: 12px 32px;
+    border: none;
+    cursor: pointer;
+    transition: all 0.2s;
+    position: relative;
+    overflow: hidden;
+  }
+  .btn-primary::after {
+    content: '';
+    position: absolute; inset: 0;
+    background: rgba(255,255,255,0.15);
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .btn-primary:hover::after { opacity: 1; }
+  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(59,130,246,0.4); }
+  .btn-primary:active { transform: translateY(0); }
+
+  .btn-secondary {
+    background: transparent;
+    color: var(--amber);
+    font-family: 'Barlow Condensed', sans-serif;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    padding: 10px 24px;
+    border: 1px solid var(--amber-dim);
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .btn-secondary:hover { background: rgba(59,130,246,0.1); }
+
+  /* Pulse dot */
+  .pulse-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    display: inline-block;
+  }
+  .pulse-dot.green {
+    background: var(--green);
+    box-shadow: 0 0 0 0 rgba(34,197,94,0.4);
+    animation: pulseGreen 2s infinite;
+  }
+  .pulse-dot.amber {
+    background: var(--amber);
+    box-shadow: 0 0 0 0 rgba(59,130,246,0.4);
+    animation: pulseAmber 2s infinite;
+  }
+  @keyframes pulseGreen {
+    0% { box-shadow: 0 0 0 0 rgba(34,197,94,0.4); }
+    70% { box-shadow: 0 0 0 6px rgba(34,197,94,0); }
+    100% { box-shadow: 0 0 0 0 rgba(34,197,94,0); }
+  }
+  @keyframes pulseAmber {
+    0% { box-shadow: 0 0 0 0 rgba(59,130,246,0.4); }
+    70% { box-shadow: 0 0 0 6px rgba(59,130,246,0); }
+    100% { box-shadow: 0 0 0 0 rgba(59,130,246,0); }
+  }
+
+  /* Header scroll effect */
+  header { transition: background 0.3s; }
+
+  /* Section fade-in */
+  .fade-in { opacity: 0; transform: translateY(24px); transition: all 0.6s ease; }
+  .fade-in.visible { opacity: 1; transform: translateY(0); }
+
+  /* Drone SVG silhouettes */
+  .drone-silhouette { opacity: 0.12; pointer-events: none; }
+
+  /* Ticker */
+  .ticker-wrap { overflow: hidden; white-space: nowrap; }
+  .ticker {
+    display: inline-block;
+    animation: ticker 30s linear infinite;
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+    letter-spacing: 0.05em;
+  }
+  @keyframes ticker {
+    from { transform: translateX(0); }
+    to { transform: translateX(-50%); }
+  }
+
+  /* Match score ring */
+  .score-ring {
+    width: 56px; height: 56px;
+    border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Barlow Condensed', sans-serif;
+    font-size: 18px; font-weight: 800;
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  /* Highlight row */
+  .spec-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .spec-row:last-child { border-bottom: none; }
+
+  /* Drone image area */
+  .drone-viz {
+    background: linear-gradient(135deg, rgba(59,130,246,0.03), transparent);
+    border: 1px dashed rgba(59,130,246,0.15);
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden; position: relative;
+  }
+
+  /* Targeting reticle */
+  .reticle {
+    position: absolute;
+    width: 60px; height: 60px;
+    border: 1px solid rgba(59,130,246,0.3);
+    border-radius: 50%;
+    animation: reticleSpin 8s linear infinite;
+  }
+  .reticle::before, .reticle::after {
+    content: '';
+    position: absolute;
+    background: rgba(59,130,246,0.3);
+  }
+  .reticle::before { width: 1px; height: 20px; left: 50%; top: -10px; transform: translateX(-50%); }
+  .reticle::after { height: 1px; width: 20px; top: 50%; left: -10px; transform: translateY(-50%); }
+  @keyframes reticleSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+  /* Altitude line */
+  .alt-line { position: relative; }
+  .alt-line::after {
+    content: '';
+    position: absolute; bottom: 0; left: 0;
+    height: 1px; width: 100%;
+    background: linear-gradient(90deg, transparent, rgba(59,130,246,0.4), transparent);
+  }
+
+  /* Loading animation */
+  .loading-bar {
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--amber), transparent);
+    animation: loadingBar 1.5s ease-in-out infinite;
+    width: 100%;
+  }
+  @keyframes loadingBar {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
+  }
+
+  @media (max-width: 768px) {
+    .hide-mobile { display: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<!-- Header -->
+<header class="fixed top-0 left-0 right-0 z-50 border-b border-gray-800" style="background: rgba(8,10,14,0.95); backdrop-filter: blur(12px);">
+  <div class="px-6 py-3 flex items-center justify-between">
+    <div class="flex items-center gap-4">
+      <div class="flex items-center gap-2">
+        <!-- Logo SVG -->
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+          <polygon points="14,2 26,20 2,20" stroke="#3b82f6" stroke-width="1.5" fill="rgba(59,130,246,0.08)"/>
+          <line x1="14" y1="8" x2="14" y2="16" stroke="#3b82f6" stroke-width="1"/>
+          <circle cx="14" cy="18" r="1.5" fill="#3b82f6"/>
+        </svg>
+        <span class="display font-800 text-xl tracking-widest" style="color: #3b82f6; font-weight: 800; letter-spacing: 0.2em;">KRIN GROUP</span>
+      </div>
+      <div class="w-px h-5 bg-gray-700 hide-mobile"></div>
+      <span class="mono text-xs text-gray-500 hide-mobile">ISR DRONE INTELLIGENCE PLATFORM</span>
+    </div>
+    <div class="flex items-center gap-6">
+      <div class="flex items-center gap-2">
+        <span class="pulse-dot green"></span>
+        <span class="mono text-xs" style="color: #22c55e;">SYSTEMS ONLINE</span>
+      </div>
+      <div class="mono text-xs text-gray-500 hide-mobile" id="clock">--:--:-- UTC</div>
+    </div>
+  </div>
+  <!-- Ticker -->
+  <div class="ticker-wrap px-6 py-1 border-t" style="border-color: rgba(59,130,246,0.1); background: rgba(59,130,246,0.03);">
+    <div class="ticker">
+      &nbsp;&nbsp;&nbsp;&nbsp;// ACTIVE FLEET: 14 DRONE PLATFORMS AVAILABLE &nbsp; | &nbsp; ISR CAPABILITY: SURVEILLANCE / RECONNAISSANCE / STRIKE SUPPORT &nbsp; | &nbsp; ALTITUDE RANGE: 500FT - 65,000FT &nbsp; | &nbsp; ENDURANCE: 1HR - 40HR &nbsp; | &nbsp; EO/IR PAYLOADS AVAILABLE &nbsp; | &nbsp; REAL-TIME DATA LINK SUPPORTED &nbsp; | &nbsp; ACTIVE FLEET: 14 DRONE PLATFORMS AVAILABLE &nbsp; | &nbsp; ISR CAPABILITY: SURVEILLANCE / RECONNAISSANCE / STRIKE SUPPORT &nbsp; | &nbsp; ALTITUDE RANGE: 500FT - 65,000FT &nbsp; | &nbsp; ENDURANCE: 1HR - 40HR &nbsp; | &nbsp; EO/IR PAYLOADS AVAILABLE &nbsp; | &nbsp; REAL-TIME DATA LINK SUPPORTED
+    </div>
+  </div>
+</header>
+
+<!-- Hero -->
+<section class="relative min-h-screen flex items-center grid-bg noise" style="padding-top: 80px;">
+  <!-- Background elements -->
+  <div class="absolute inset-0 overflow-hidden">
+    <div class="absolute" style="top: 15%; left: 10%; width: 300px; height: 300px; background: radial-gradient(circle, rgba(59,130,246,0.06) 0%, transparent 70%);"></div>
+    <div class="absolute" style="bottom: 20%; right: 10%; width: 400px; height: 400px; background: radial-gradient(circle, rgba(59,130,246,0.04) 0%, transparent 70%);"></div>
+    <!-- Horizontal lines -->
+    <div class="absolute left-0 right-0" style="top: 30%; height: 1px; background: linear-gradient(90deg, transparent, rgba(59,130,246,0.15), transparent);"></div>
+    <div class="absolute left-0 right-0" style="top: 70%; height: 1px; background: linear-gradient(90deg, transparent, rgba(59,130,246,0.08), transparent);"></div>
+    <!-- Large drone SVG bg -->
+    <svg class="absolute drone-silhouette" style="right: 5%; top: 15%; width: 420px;" viewBox="0 0 400 200" fill="#3b82f6">
+      <!-- Fixed-wing drone silhouette -->
+      <ellipse cx="200" cy="100" rx="100" ry="12"/>
+      <polygon points="100,100 220,60 220,140"/>
+      <rect x="180" y="95" width="80" height="10" rx="2"/>
+      <polygon points="300,100 380,85 380,115"/>
+      <rect x="195" y="30" width="10" height="35"/>
+      <rect x="185" y="25" width="30" height="6" rx="1"/>
+    </svg>
+  </div>
+
+  <div class="relative z-10 max-w-7xl mx-auto px-6 py-20">
+    <div class="max-w-2xl">
+      <!-- Breadcrumb -->
+      <div class="flex items-center gap-2 mb-8">
+        <div class="w-8 h-px" style="background: var(--amber);"></div>
+        <span class="mono text-xs tracking-widest" style="color: var(--amber);">ISR DRONE SELECTION SYSTEM // v2.4.1</span>
+      </div>
+
+      <h1 class="display font-black leading-none mb-6" style="font-size: clamp(48px, 8vw, 96px); font-weight: 900; letter-spacing: -0.01em;">
+        <span style="color: #fff;">FIND YOUR</span><br>
+        <span class="amber-glow-text" style="color: var(--amber);">OPTIMAL</span><br>
+        <span style="color: #fff;">ISR PLATFORM</span>
+      </h1>
+
+      <p class="text-lg mb-8 leading-relaxed" style="color: #a8b4c4; font-weight: 400; max-width: 480px;">
+        Browse our complete fleet of Intelligence, Surveillance, and Reconnaissance drones. 
+        Click any platform to explore full specifications, then use our mission-matching system to find the right asset for your operational requirements.
+      </p>
+
+      <div class="flex items-center gap-4 flex-wrap">
+        <button class="btn-primary" onclick="scrollToCatalog()">EXPLORE DRONE FLEET</button>
+        <button class="btn-secondary" onclick="scrollToMatcher()">MISSION MATCHER</button>
+      </div>
+
+      <!-- Stats row -->
+      <div class="flex items-center gap-8 mt-12 pt-8 border-t" style="border-color: var(--border);">
+        <div>
+          <div class="display text-3xl font-bold" style="color: var(--amber);">14</div>
+          <div class="mono text-xs" style="color: var(--text-dim);">PLATFORMS</div>
+        </div>
+        <div class="w-px h-8" style="background: var(--border);"></div>
+        <div>
+          <div class="display text-3xl font-bold" style="color: var(--amber);">40+</div>
+          <div class="mono text-xs" style="color: var(--text-dim);">HOUR ENDURANCE</div>
+        </div>
+        <div class="w-px h-8" style="background: var(--border);"></div>
+        <div>
+          <div class="display text-3xl font-bold" style="color: var(--amber);">65K</div>
+          <div class="mono text-xs" style="color: var(--text-dim);">FT CEILING</div>
+        </div>
+        <div class="w-px h-8" style="background: var(--border);"></div>
+        <div>
+          <div class="display text-3xl font-bold" style="color: var(--amber);">100%</div>
+          <div class="mono text-xs" style="color: var(--text-dim);">ENCRYPTED LINK</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Drone Catalog -->
+<section id="catalog" class="py-20 px-6" style="background: var(--surface);">
+  <div class="max-w-7xl mx-auto">
+    <!-- Section Header -->
+    <div class="flex items-center justify-between mb-12 alt-line pb-6">
+      <div>
+        <div class="flex items-center gap-3 mb-2">
+          <div class="w-6 h-px" style="background: var(--amber);"></div>
+          <span class="mono text-xs tracking-widest" style="color: var(--amber);">ACTIVE FLEET DATABASE</span>
+        </div>
+        <h2 class="display text-4xl font-bold text-white" style="letter-spacing: -0.01em;">ISR DRONE PLATFORMS</h2>
+      </div>
+      <div class="flex items-center gap-3 hide-mobile">
+        <button onclick="filterDrones('all')" id="filter-all" class="btn-secondary" style="padding: 6px 16px; font-size: 12px;">ALL</button>
+        <button onclick="filterDrones('fixed-wing')" id="filter-fixed-wing" class="btn-secondary" style="padding: 6px 16px; font-size: 12px;">FIXED-WING</button>
+        <button onclick="filterDrones('vtol')" id="filter-vtol" class="btn-secondary" style="padding: 6px 16px; font-size: 12px;">VTOL</button>
+        <button onclick="filterDrones('rotary')" id="filter-rotary" class="btn-secondary" style="padding: 6px 16px; font-size: 12px;">ROTARY</button>
+      </div>
+    </div>
+
+    <!-- Drone Grid -->
+    <div class="grid gap-5" id="drone-grid" style="grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));">
+      <!-- Cards inserted by JS -->
+    </div>
+  </div>
+</section>
+
+<!-- Mission Matcher -->
+<section id="matcher" class="py-20 px-6 grid-bg noise relative" style="background: var(--bg);">
+  <div class="absolute inset-0" style="background: radial-gradient(ellipse at 50% 0%, rgba(59,130,246,0.05) 0%, transparent 60%);"></div>
+  <div class="relative z-10 max-w-4xl mx-auto">
+    <div class="text-center mb-12">
+      <div class="flex items-center justify-center gap-3 mb-3">
+        <div class="w-12 h-px" style="background: var(--amber);"></div>
+        <span class="mono text-xs tracking-widest" style="color: var(--amber);">MISSION INTELLIGENCE SYSTEM</span>
+        <div class="w-12 h-px" style="background: var(--amber);"></div>
+      </div>
+      <h2 class="display text-4xl font-bold text-white mb-3" style="letter-spacing: -0.01em;">FIND YOUR OPTIMAL DRONE</h2>
+      <p style="color: #a8b4c4; font-size: 16px; max-width: 480px; margin: 0 auto;">
+        Define your mission parameters and we will compute the ideal ISR platform for your operational requirements.
+      </p>
+    </div>
+
+    <!-- Form -->
+    <div class="p-8 corner-tl corner-br" style="background: var(--surface); border: 1px solid var(--border);">
+      <!-- Loading bar top -->
+      <div style="height: 2px; background: var(--border); margin-bottom: 32px; overflow: hidden;">
+        <div id="form-indicator" style="height: 100%; width: 0%; background: var(--amber); transition: width 0.3s;"></div>
+      </div>
+
+      <div class="grid grid-cols-1 gap-6" style="grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));">
+        <div>
+          <label class="mono text-xs tracking-widest mb-2 block" style="color: var(--amber);">MISSION TYPE</label>
+          <select class="field-input" id="mission-type" onchange="updateFormIndicator()">
+            <option value="">-- SELECT MISSION --</option>
+            <option value="surveillance">Border / Area Surveillance</option>
+            <option value="recon">Deep Reconnaissance</option>
+            <option value="maritime">Maritime Patrol</option>
+            <option value="urban">Urban Intelligence</option>
+            <option value="combat-support">Combat Support / ISTAR</option>
+            <option value="disaster">Disaster Response / SAR</option>
+          </select>
+        </div>
+        <div>
+          <label class="mono text-xs tracking-widest mb-2 block" style="color: var(--amber);">OPERATIONAL ALTITUDE</label>
+          <select class="field-input" id="altitude" onchange="updateFormIndicator()">
+            <option value="">-- SELECT ALTITUDE --</option>
+            <option value="low">Low Altitude (below 3,000 ft)</option>
+            <option value="medium">Medium Altitude (3,000-15,000 ft)</option>
+            <option value="high">High Altitude (15,000-40,000 ft)</option>
+            <option value="stratospheric">Stratospheric (40,000+ ft)</option>
+          </select>
+        </div>
+        <div>
+          <label class="mono text-xs tracking-widest mb-2 block" style="color: var(--amber);">REQUIRED ENDURANCE</label>
+          <select class="field-input" id="endurance" onchange="updateFormIndicator()">
+            <option value="">-- SELECT ENDURANCE --</option>
+            <option value="short">Short (1-4 hours)</option>
+            <option value="medium">Medium (4-12 hours)</option>
+            <option value="long">Long (12-24 hours)</option>
+            <option value="extreme">Extreme (24+ hours)</option>
+          </select>
+        </div>
+        <div>
+          <label class="mono text-xs tracking-widest mb-2 block" style="color: var(--amber);">DEPLOYMENT ENVIRONMENT</label>
+          <select class="field-input" id="environment" onchange="updateFormIndicator()">
+            <option value="">-- SELECT ENVIRONMENT --</option>
+            <option value="land">Land / Desert</option>
+            <option value="maritime">Maritime / Coastal</option>
+            <option value="arctic">Arctic / Extreme Cold</option>
+            <option value="jungle">Jungle / Dense Terrain</option>
+            <option value="urban-env">Urban Environment</option>
+          </select>
+        </div>
+        <div>
+          <label class="mono text-xs tracking-widest mb-2 block" style="color: var(--amber);">PAYLOAD REQUIREMENT</label>
+          <select class="field-input" id="payload" onchange="updateFormIndicator()">
+            <option value="">-- SELECT PAYLOAD --</option>
+            <option value="eo-ir">EO/IR Camera</option>
+            <option value="sar">SAR Radar</option>
+            <option value="sigint">SIGINT Package</option>
+            <option value="comms">Communications Relay</option>
+            <option value="multi">Multi-Sensor Suite</option>
+          </select>
+        </div>
+        <div>
+          <label class="mono text-xs tracking-widest mb-2 block" style="color: var(--amber);">OPERATIONAL BUDGET</label>
+          <select class="field-input" id="budget" onchange="updateFormIndicator()">
+            <option value="">-- SELECT BUDGET TIER --</option>
+            <option value="tactical">Tactical (under $500K)</option>
+            <option value="operational">Operational ($500K-$5M)</option>
+            <option value="strategic">Strategic ($5M-$50M)</option>
+            <option value="tier1">Tier 1 ($50M+)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="mt-8 flex items-center justify-between flex-wrap gap-4">
+        <div class="flex items-center gap-3">
+          <span class="pulse-dot amber"></span>
+          <span class="mono text-xs" style="color: var(--text-dim);" id="fields-status">FILL ALL PARAMETERS TO ENABLE ANALYSIS</span>
+        </div>
+        <button class="btn-primary" onclick="runMatcher()" id="match-btn">COMPUTE OPTIMAL MATCH</button>
+      </div>
+    </div>
+
+    <!-- Results -->
+    <div id="matcher-results" class="mt-8 hidden">
+      <div class="flex items-center gap-3 mb-6">
+        <div class="w-6 h-px" style="background: var(--green);"></div>
+        <span class="mono text-xs tracking-widest" style="color: var(--green);">ANALYSIS COMPLETE -- RECOMMENDED PLATFORMS RANKED BY MATCH SCORE</span>
+      </div>
+      <div id="results-list" class="space-y-4"></div>
+    </div>
+  </div>
+</section>
+
+<!-- Footer -->
+<footer class="py-8 px-6 border-t" style="border-color: var(--border); background: var(--surface);">
+  <div class="max-w-7xl mx-auto flex items-center justify-between flex-wrap gap-4">
+    <div class="flex items-center gap-3">
+      <svg width="20" height="20" viewBox="0 0 28 28" fill="none">
+        <polygon points="14,2 26,20 2,20" stroke="#3b82f6" stroke-width="1.5" fill="rgba(59,130,246,0.08)"/>
+        <line x1="14" y1="8" x2="14" y2="16" stroke="#3b82f6" stroke-width="1"/>
+        <circle cx="14" cy="18" r="1.5" fill="#3b82f6"/>
+      </svg>
+      <span class="mono text-xs" style="color: var(--text-dim);">KRIN GROUP ISR PLATFORM // CLASSIFICATION: COMMERCIAL // ALL SPECIFICATIONS SUBJECT TO EXPORT CONTROL</span>
+    </div>
+    <span class="mono text-xs" style="color: var(--text-dim);">2025 KRIN GROUP DEFENSE SYSTEMS</span>
+  </div>
+</footer>
+
+<!-- Drone Detail Modal -->
+<div class="modal-overlay" id="drone-modal" onclick="closeModal(event)">
+  <div class="modal-box corner-tl corner-br" id="modal-content">
+    <!-- Injected by JS -->
+  </div>
+</div>
+
+<script>
+// ── DRONE DATA ────────────────────────────────────────────────
+const DRONES = [
+  {
+    id: 'falcon-9',
+    name: 'FALCON-9',
+    subtitle: 'Medium Altitude Long Endurance (MALE)',
+    type: 'fixed-wing',
+    status: 'active',
+    tagline: 'The backbone of persistent area surveillance operations.',
+    image_label: 'FIXED-WING MALE UAV',
+    specs: {
+      wingspan: '17.0 m',
+      length: '9.5 m',
+      mtow: '1,360 kg',
+      payload: '340 kg',
+      endurance: '27 hours',
+      range: '1,850 km',
+      ceiling: '25,000 ft',
+      cruise_speed: '185 km/h',
+      max_speed: '370 km/h',
+      powerplant: 'Turboprop / 900 shp',
+      datalink: 'Ku-band SATCOM + LOS',
+      sensors: 'MTS-B EO/IR / SAR',
+    },
+    ratings: { endurance: 90, altitude: 75, payload: 80, stealth: 45, agility: 35 },
+    tags: ['MALE', 'SAR', 'EO/IR', 'SATCOM'],
+    missions: ['surveillance', 'recon', 'combat-support'],
+    altitudes: ['medium', 'high'],
+    endurance_tier: ['long', 'extreme'],
+    environments: ['land', 'maritime'],
+    payloads: ['eo-ir', 'sar', 'sigint', 'multi'],
+    budget_tiers: ['strategic', 'tier1'],
+    desc: 'The Falcon-9 MALE UAV delivers persistent wide-area surveillance with dual EO/IR and SAR sensor fusion. Designed for long-duration border patrol, maritime domain awareness, and ISTAR support to ground forces.',
+  },
+  {
+    id: 'specter-x',
+    name: 'SPECTER-X',
+    subtitle: 'High Altitude Long Endurance (HALE)',
+    type: 'fixed-wing',
+    status: 'active',
+    tagline: 'Strategic reconnaissance at the edge of the atmosphere.',
+    image_label: 'HALE STRATEGIC UAV',
+    specs: {
+      wingspan: '35.4 m',
+      length: '14.5 m',
+      mtow: '14,500 kg',
+      payload: '900 kg',
+      endurance: '40 hours',
+      range: '14,000 km',
+      ceiling: '60,000 ft',
+      cruise_speed: '410 km/h',
+      max_speed: '580 km/h',
+      powerplant: 'Turbofan dual / 2x 4,000 lbf',
+      datalink: 'EHF SATCOM / LPI',
+      sensors: 'AESA Radar / SIGINT / EO/IR LD',
+    },
+    ratings: { endurance: 100, altitude: 100, payload: 95, stealth: 70, agility: 20 },
+    tags: ['HALE', 'SIGINT', 'AESA', 'STRATOSPHERIC'],
+    missions: ['recon', 'combat-support', 'surveillance'],
+    altitudes: ['high', 'stratospheric'],
+    endurance_tier: ['extreme'],
+    environments: ['land', 'arctic', 'maritime'],
+    payloads: ['sar', 'sigint', 'multi'],
+    budget_tiers: ['tier1'],
+    desc: 'The Specter-X HALE platform operates at the edge of the stratosphere for uninterrupted strategic reconnaissance. Its AESA synthetic aperture radar and advanced SIGINT suite deliver all-weather, day-night intelligence collection over denied territories.',
+  },
+  {
+    id: 'kestrel-v',
+    name: 'KESTREL-V',
+    subtitle: 'Tactical VTOL ISR Drone',
+    type: 'vtol',
+    status: 'active',
+    tagline: 'No runway required. Deploy anywhere. Watch everything.',
+    image_label: 'VTOL ISR PLATFORM',
+    specs: {
+      wingspan: '2.8 m',
+      length: '1.6 m',
+      mtow: '25 kg',
+      payload: '5 kg',
+      endurance: '4 hours',
+      range: '80 km',
+      ceiling: '8,000 ft',
+      cruise_speed: '65 km/h',
+      max_speed: '120 km/h',
+      powerplant: 'Hybrid Electric / 4kW',
+      datalink: 'C-band encrypted LOS',
+      sensors: 'Dual EO/IR gimballed turret',
+    },
+    ratings: { endurance: 40, altitude: 30, payload: 25, stealth: 65, agility: 90 },
+    tags: ['VTOL', 'EO/IR', 'TACTICAL', 'MAN-PORTABLE'],
+    missions: ['urban', 'surveillance', 'disaster'],
+    altitudes: ['low', 'medium'],
+    endurance_tier: ['short', 'medium'],
+    environments: ['land', 'urban-env', 'jungle'],
+    payloads: ['eo-ir', 'comms'],
+    budget_tiers: ['tactical', 'operational'],
+    desc: 'The Kestrel-V is a man-portable VTOL ISR drone designed for forward-deployed units requiring immediate aerial intelligence without runway infrastructure. Rapid deployment in under 5 minutes with vertical takeoff makes it ideal for urban environments, jungle terrain, and disaster response.',
+  },
+  {
+    id: 'triton-ms',
+    name: 'TRITON-MS',
+    subtitle: 'Maritime Surveillance UAV',
+    type: 'fixed-wing',
+    status: 'active',
+    tagline: 'Eyes over the horizon. Master of the maritime domain.',
+    image_label: 'MARITIME ISR UAV',
+    specs: {
+      wingspan: '39.9 m',
+      length: '14.5 m',
+      mtow: '14,628 kg',
+      payload: '1,200 kg',
+      endurance: '30 hours',
+      range: '15,200 km',
+      ceiling: '56,500 ft',
+      cruise_speed: '575 km/h',
+      max_speed: '740 km/h',
+      powerplant: 'Turbofan / 17,000 lbf',
+      datalink: 'UHF SATCOM / Iridium',
+      sensors: 'AESA / EODAS / AIS',
+    },
+    ratings: { endurance: 95, altitude: 95, payload: 100, stealth: 40, agility: 30 },
+    tags: ['MARITIME', 'HALE', 'AIS', 'SATCOM'],
+    missions: ['maritime', 'surveillance', 'recon'],
+    altitudes: ['high', 'stratospheric'],
+    endurance_tier: ['long', 'extreme'],
+    environments: ['maritime'],
+    payloads: ['eo-ir', 'sar', 'sigint', 'multi'],
+    budget_tiers: ['tier1'],
+    desc: 'The Triton-MS is purpose-built for persistent maritime patrol and domain awareness. Its 360-degree sensor fusion integrates AESA radar, electro-optical distributed aperture system, and AIS receiver to track thousands of contacts simultaneously across vast ocean areas.',
+  },
+  {
+    id: 'raven-nano',
+    name: 'RAVEN-N',
+    subtitle: 'Nano ISR / Loitering Sensor',
+    type: 'rotary',
+    status: 'limited',
+    tagline: 'Invisible. Silent. Always watching.',
+    image_label: 'NANO ISR PLATFORM',
+    specs: {
+      wingspan: '0.35 m',
+      length: '0.28 m',
+      mtow: '0.48 kg',
+      payload: '0.12 kg',
+      endurance: '1.5 hours',
+      range: '10 km',
+      ceiling: '1,500 ft',
+      cruise_speed: '22 km/h',
+      max_speed: '55 km/h',
+      powerplant: 'LiPo Electric / 280W',
+      datalink: 'AES-256 Mesh RF',
+      sensors: 'Micro EO/IR / LIDAR',
+    },
+    ratings: { endurance: 15, altitude: 10, payload: 5, stealth: 100, agility: 95 },
+    tags: ['NANO', 'COVERT', 'MICRO', 'MESH-RF'],
+    missions: ['urban', 'recon', 'surveillance'],
+    altitudes: ['low'],
+    endurance_tier: ['short'],
+    environments: ['urban-env', 'jungle', 'land'],
+    payloads: ['eo-ir'],
+    budget_tiers: ['tactical'],
+    desc: 'The Raven-N nano ISR drone achieves near-zero radar cross section for covert intelligence collection in denied urban areas. Deployable by a single operator using a wrist launch, it provides undetectable overwatch and individual tracking for special operations forces.',
+  },
+  {
+    id: 'condor-sr',
+    name: 'CONDOR-SR',
+    subtitle: 'Solar-Powered Persistent Surveillance',
+    type: 'fixed-wing',
+    status: 'dev',
+    tagline: 'Unlimited endurance powered by the sun.',
+    image_label: 'SOLAR HALE UAV',
+    specs: {
+      wingspan: '57 m',
+      length: '8.2 m',
+      mtow: '2,000 kg',
+      payload: '450 kg',
+      endurance: '90+ days (solar)',
+      range: 'Unlimited (on station)',
+      ceiling: '65,000 ft',
+      cruise_speed: '95 km/h',
+      max_speed: '180 km/h',
+      powerplant: 'Solar PV Array / 2,000W',
+      datalink: 'Laser Comm + Ku-band SATCOM',
+      sensors: 'Multi-spectral / GMTI Radar',
+    },
+    ratings: { endurance: 100, altitude: 100, payload: 60, stealth: 50, agility: 10 },
+    tags: ['SOLAR', 'PSEUDO-SAT', 'GMTI', 'PERSISTENT'],
+    missions: ['surveillance', 'recon', 'maritime'],
+    altitudes: ['stratospheric'],
+    endurance_tier: ['extreme'],
+    environments: ['land', 'maritime', 'arctic'],
+    payloads: ['eo-ir', 'sar', 'comms', 'multi'],
+    budget_tiers: ['tier1'],
+    desc: 'The Condor-SR pseudo-satellite UAV leverages solar propulsion for near-indefinite station-keeping above 65,000 feet. Operating as a persistent communication relay and wide-area surveillance node, it replaces satellite coverage at a fraction of the cost with responsive on-demand retasking.',
+  },
+  {
+    id: 'flexrotor',
+    name: 'FLEXROTOR',
+    subtitle: 'Expeditionary VTOL Tactical ISR UAS — Airbus Defence & Space',
+    type: 'vtol',
+    status: 'active',
+    tagline: 'Runway-independent ISR that launches from a 12x12 ft pad, anywhere.',
+    image_label: 'EXPEDITIONARY VTOL UAS',
+    specs: {
+      wingspan: '3.0 m',
+      length: '2.0 m',
+      mtow: '25 kg',
+      payload: '8 kg',
+      endurance: '12-14 hrs (33 hrs extended fuel)',
+      range: '150-220 km datalink',
+      ceiling: '21,000 ft',
+      cruise_speed: '87 km/h',
+      max_speed: '140 km/h',
+      powerplant: '28cc 2-stroke, heavy-fuel capable',
+      datalink: 'C-band encrypted LOS',
+      sensors: 'Stabilized EO/IR / SAR / SIGINT modular',
+    },
+    ratings: { endurance: 75, altitude: 35, payload: 30, stealth: 55, agility: 70 },
+    tags: ['VTOL', 'EXPEDITIONARY', 'MARITIME', 'MODULAR'],
+    missions: ['maritime', 'surveillance', 'recon', 'disaster'],
+    altitudes: ['low', 'medium'],
+    endurance_tier: ['long'],
+    environments: ['maritime', 'land', 'arctic'],
+    payloads: ['eo-ir', 'sar', 'sigint', 'comms'],
+    budget_tiers: ['tactical', 'operational'],
+    desc: 'Flexrotor is a tilt-rotor VTOL system that launches and recovers from a footprint as small as 3.7 by 3.7 meters, requiring no runway or launch equipment. Its long-endurance, heavy-fuel powerplant and modular payload bay make it a proven choice for shipboard maritime patrol, coastal surveillance, and expeditionary ISR from austere sites.',
+  },
+  {
+    id: 'raybird-acs3',
+    name: 'RAYBIRD (ACS-3)',
+    subtitle: 'Long-Endurance Tactical Fixed-Wing ISR — Skyeton',
+    type: 'fixed-wing',
+    status: 'active',
+    tagline: 'Combat-proven deep reconnaissance with over 350,000 flight hours logged.',
+    image_label: 'TACTICAL FIXED-WING UAS',
+    specs: {
+      wingspan: '3.0-4.2 m',
+      length: '1.83 m',
+      mtow: '23 kg',
+      payload: '10 kg',
+      endurance: '28+ hours',
+      range: '2,500 km',
+      ceiling: '18,000 ft',
+      cruise_speed: '110-120 km/h',
+      max_speed: '160 km/h',
+      powerplant: 'Gasoline, fuel-injected engine',
+      datalink: 'Encrypted RF, 240 km range',
+      sensors: 'EO/IR gimbal / SAR / RF locator',
+    },
+    ratings: { endurance: 95, altitude: 40, payload: 35, stealth: 60, agility: 45 },
+    tags: ['MALE', 'COMBAT-PROVEN', 'EW-RESISTANT', 'CATAPULT'],
+    missions: ['recon', 'surveillance', 'combat-support'],
+    altitudes: ['low', 'medium'],
+    endurance_tier: ['long', 'extreme'],
+    environments: ['land', 'urban-env', 'jungle'],
+    payloads: ['eo-ir', 'sar', 'sigint'],
+    budget_tiers: ['tactical', 'operational'],
+    desc: 'The Raybird (ACS-3) is a catapult-launched, parachute-recovered fixed-wing UAS built for deep reconnaissance in heavily contested electronic warfare environments. Its autonomous digital-map navigation keeps missions running when GPS is jammed, and it has accumulated hundreds of thousands of combat hours in active use.',
+  },
+  {
+    id: 'sdo-50',
+    name: 'SDO 50',
+    subtitle: 'Autonomous Twin-Rotor Helicopter UAS — SwissDrones',
+    type: 'rotary',
+    status: 'active',
+    tagline: 'Lifts more payload than its own empty weight -- a helicopter without the risk.',
+    image_label: 'UNMANNED HELICOPTER',
+    specs: {
+      wingspan: '3.2 m rotor span',
+      length: '2.7 m',
+      mtow: '150 kg',
+      payload: '45 kg',
+      endurance: '3+ hours',
+      range: '50 km LOS / BVLOS capable',
+      ceiling: '10,000 ft',
+      cruise_speed: '110 km/h',
+      max_speed: '130 km/h',
+      powerplant: 'Single turbine, Flettner intermeshing rotors',
+      datalink: 'S-band + UHF, LTE optional',
+      sensors: 'LiDAR / EO/IR / nanoSAR multi-payload',
+    },
+    ratings: { endurance: 30, altitude: 25, payload: 90, stealth: 20, agility: 60 },
+    tags: ['HELICOPTER', 'HEAVY-LIFT', 'BVLOS', 'MULTI-SENSOR'],
+    missions: ['surveillance', 'disaster', 'maritime'],
+    altitudes: ['low', 'medium'],
+    endurance_tier: ['short', 'medium'],
+    environments: ['land', 'maritime', 'urban-env'],
+    payloads: ['eo-ir', 'multi', 'comms'],
+    budget_tiers: ['operational', 'strategic'],
+    desc: 'The SDO 50 uses a tail-rotor-free, intermeshing twin-rotor design that lets it lift more payload than its own empty weight. Deployable by a two-person crew in 15 minutes from the back of a van, it replaces crewed helicopters for infrastructure inspection, maritime patrol, and public-safety missions at a fraction of the cost.',
+  },
+  {
+    id: 'star-x-gp8000',
+    name: 'STAR-X GP-8000',
+    subtitle: 'Compact Multi-Rotor ISR & Inspection Platform — Austars Model',
+    type: 'vtol',
+    status: 'limited',
+    tagline: 'Rapid-deploy quad-rotor surveillance for close-range tactical awareness.',
+    image_label: 'QUAD-ROTOR ISR PLATFORM',
+    specs: {
+      wingspan: '1.2 m',
+      length: '0.9 m',
+      mtow: '9 kg',
+      payload: '2.5 kg',
+      endurance: '55 minutes',
+      range: '15 km',
+      ceiling: '4,000 ft',
+      cruise_speed: '40 km/h',
+      max_speed: '70 km/h',
+      powerplant: 'LiPo electric quad-rotor',
+      datalink: 'Encrypted 2.4/5.8 GHz RF',
+      sensors: 'EO/IR gimbal / spotlight',
+    },
+    ratings: { endurance: 20, altitude: 15, payload: 15, stealth: 50, agility: 85 },
+    tags: ['QUAD-ROTOR', 'RAPID-DEPLOY', 'COMPACT', 'TACTICAL'],
+    missions: ['urban', 'surveillance', 'disaster'],
+    altitudes: ['low'],
+    endurance_tier: ['short'],
+    environments: ['urban-env', 'land', 'jungle'],
+    payloads: ['eo-ir', 'comms'],
+    budget_tiers: ['tactical'],
+    desc: 'The Star-X GP-8000 is a compact quad-rotor platform built for rapid-response perimeter security, small-unit overwatch, and infrastructure inspection. Its short setup time and lightweight case make it well suited to units needing an organic close-range aerial asset without a large logistics footprint.',
+  },
+  {
+    id: 'khronos',
+    name: 'KHRONOS',
+    subtitle: 'Tethered Persistent Surveillance DroneBox — Elistair',
+    type: 'rotary',
+    status: 'active',
+    tagline: 'An automated pocket watchtower -- airborne in under two minutes, up to 24 hours aloft.',
+    image_label: 'TETHERED DRONE-IN-A-BOX',
+    specs: {
+      wingspan: 'Quadrotor, tethered',
+      length: '0.6 m',
+      mtow: '30 kg (66 lb)',
+      payload: '2 kg',
+      endurance: '24 hours (tethered power)',
+      range: '10 km observation radius',
+      ceiling: '197 ft (60 m tether)',
+      cruise_speed: 'Station-keeping',
+      max_speed: '30 km/h (follow-me mode)',
+      powerplant: 'Tethered ground-station power',
+      datalink: 'Secure tether + RF relay',
+      sensors: 'EO/IR long-range detect/recognize/identify camera',
+    },
+    ratings: { endurance: 100, altitude: 5, payload: 20, stealth: 80, agility: 20 },
+    tags: ['TETHERED', 'GNSS-DENIED', 'MOBILE', '24HR'],
+    missions: ['urban', 'surveillance', 'disaster'],
+    altitudes: ['low'],
+    endurance_tier: ['extreme'],
+    environments: ['urban-env', 'land', 'jungle'],
+    payloads: ['eo-ir', 'comms'],
+    budget_tiers: ['tactical', 'operational'],
+    desc: 'Khronos is a fully automated tethered drone-in-a-box that deploys from a vehicle or fixed site in under two minutes, drawing continuous power through its tether for up to 24 hours of persistent aerial coverage. It operates in GNSS- and RF-denied conditions, making it a resilient "always-on" watchtower for border, perimeter, and mobile-unit surveillance.',
+  },
+  {
+    id: 'ghost-x',
+    name: 'GHOST-X',
+    subtitle: 'Modular VTOL Reconnaissance & Force Protection UAS — Anduril Industries',
+    type: 'vtol',
+    status: 'active',
+    tagline: 'Silent, autonomous, and rifle-case portable -- reconnaissance at the tactical edge.',
+    image_label: 'TANDEM-ROTOR VTOL UAS',
+    specs: {
+      wingspan: 'Tandem rotor, no wing',
+      length: '1.1 m',
+      mtow: '25 kg (55 lb)',
+      payload: '9 kg (20 lb)',
+      endurance: '75-90 minutes',
+      range: '25 km (15.5 mi)',
+      ceiling: '3,500 ft',
+      cruise_speed: '65 km/h',
+      max_speed: '100 km/h',
+      powerplant: 'Dual-battery electric, tandem rotor',
+      datalink: 'Lattice mesh / vision-based navigation',
+      sensors: 'Trillium HD45 EO/IR gimbal, laser designator',
+    },
+    ratings: { endurance: 35, altitude: 15, payload: 40, stealth: 90, agility: 80 },
+    tags: ['GROUP-2', 'SILENT', 'GPS-DENIED', 'LATTICE'],
+    missions: ['urban', 'surveillance', 'combat-support', 'recon'],
+    altitudes: ['low'],
+    endurance_tier: ['short'],
+    environments: ['urban-env', 'jungle', 'land'],
+    payloads: ['eo-ir', 'comms'],
+    budget_tiers: ['tactical', 'operational'],
+    desc: 'Ghost-X packs into a slim rifle case and can be assembled by a two-person team in minutes without tools. Its near-silent tandem-rotor propulsion, vision-based GPS-denied navigation, and Lattice autonomy software let forward-deployed units find targets and cue precision fires from the tactical edge.',
+  },
+  {
+    id: 'muav-kusfs',
+    name: 'MUAV (KUS-FS)',
+    subtitle: 'Strategic MALE ISR — Hanwha Systems DUAV / CUAV / MUAV Family',
+    type: 'fixed-wing',
+    status: 'dev',
+    tagline: "South Korea's sovereign strategic-class reconnaissance UAV, in the MQ-9 class.",
+    image_label: 'STRATEGIC MALE UAV',
+    specs: {
+      wingspan: '25-26 m',
+      length: '13 m',
+      mtow: '5,700 kg',
+      payload: 'Classified (SAR + EO/IR suite)',
+      endurance: '24-30+ hours',
+      range: 'Strategic, SATCOM BLOS',
+      ceiling: '43,000 ft',
+      cruise_speed: '190 kt (350 km/h)',
+      max_speed: 'Classified',
+      powerplant: '1,200 hp turboprop',
+      datalink: 'SATCOM / Ku-band / UHF LOS',
+      sensors: 'Hanwha EO/IR suite / LIG Nex1 X-band SAR',
+    },
+    ratings: { endurance: 90, altitude: 85, payload: 70, stealth: 40, agility: 20 },
+    tags: ['MALE', 'SOVEREIGN-ISR', 'SAR', 'SATCOM'],
+    missions: ['surveillance', 'recon', 'combat-support'],
+    altitudes: ['high'],
+    endurance_tier: ['long', 'extreme'],
+    environments: ['land', 'maritime'],
+    payloads: ['eo-ir', 'sar', 'multi'],
+    budget_tiers: ['tier1'],
+    desc: 'Developed under Korea\'s indigenous DUAV / CUAV / MUAV family of division-, corps-, and strategic-level reconnaissance UAVs, the MUAV (KUS-FS) is a medium-altitude long-endurance platform comparable in class to the MQ-9. Hanwha Systems supplies the EO/IR sensor suite and datalink, feeding real-time imagery and radar tracks to strategic command echelons.',
+  },
+  {
+    id: 'mq9b-skyguardian',
+    name: 'MQ-9B SKYGUARDIAN',
+    subtitle: 'Certifiable Multi-Domain MALE RPAS — General Atomics',
+    type: 'fixed-wing',
+    status: 'active',
+    tagline: '40+ hours of persistent, all-weather ISR -- certified to fly in civil airspace.',
+    image_label: 'CERTIFIABLE MALE RPAS',
+    specs: {
+      wingspan: '24 m (79 ft)',
+      length: '11.7 m',
+      mtow: '5,670 kg',
+      payload: '2,155 kg external / 363 kg internal',
+      endurance: '40+ hours',
+      range: '5,000+ nm (SATCOM BLOS)',
+      ceiling: '50,000 ft',
+      cruise_speed: '210 kt (389 km/h)',
+      max_speed: '482 km/h',
+      powerplant: 'Honeywell TPE331-10 turboprop',
+      datalink: 'SATCOM Ku-band / Link-16',
+      sensors: 'Lynx multi-mode radar / MTS EO/IR',
+    },
+    ratings: { endurance: 100, altitude: 100, payload: 100, stealth: 30, agility: 15 },
+    tags: ['MALE', 'NATO-CERTIFIED', 'SATCOM', '9-HARDPOINTS'],
+    missions: ['surveillance', 'recon', 'maritime', 'combat-support'],
+    altitudes: ['high', 'stratospheric'],
+    endurance_tier: ['extreme'],
+    environments: ['land', 'maritime', 'arctic'],
+    payloads: ['eo-ir', 'sar', 'sigint', 'multi'],
+    budget_tiers: ['strategic', 'tier1'],
+    desc: 'The MQ-9B SkyGuardian is the first remotely piloted aircraft certified to NATO airworthiness standards for routine operation in civil airspace. With 40+ hours of endurance, nine hardpoints, and an open-architecture sensor suite including the Lynx multi-mode radar, it delivers persistent multi-domain ISR from the battlefield to maritime patrol.',
+  }
+];
+
+// ── DOM ELEMENTS ────────────────────────────────────────────────
+const droneGrid = document.getElementById('drone-grid');
+const droneModal = document.getElementById('drone-modal');
+const modalContent = document.getElementById('modal-content');
+const matcherResults = document.getElementById('matcher-results');
+const resultsList = document.getElementById('results-list');
+
+// ── CLOCK ────────────────────────────────────────────────────────
+function updateClock() {
+  const now = new Date();
+  const h = now.getUTCHours().toString().padStart(2,'0');
+  const m = now.getUTCMinutes().toString().padStart(2,'0');
+  const s = now.getUTCSeconds().toString().padStart(2,'0');
+  document.getElementById('clock').textContent = `${h}:${m}:${s} UTC`;
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// ── DRONE CARD RENDERING ─────────────────────────────────────────
+function statusClass(s) {
+  if (s === 'active') return 'badge-active';
+  if (s === 'limited') return 'badge-limited';
+  return 'badge-dev';
+}
+function statusLabel(s) {
+  if (s === 'active') return 'IN SERVICE';
+  if (s === 'limited') return 'LIMITED';
+  return 'IN DEVELOPMENT';
+}
+
+function renderDroneCard(drone) {
+  const div = document.createElement('div');
+  div.className = 'drone-card corner-tl corner-br p-5 fade-in';
+  div.dataset.type = drone.type;
+  div.dataset.id = drone.id;
+  div.onclick = () => openModal(drone.id);
+
+  const ratingBars = Object.entries(drone.ratings).map(([key, val]) => `
+    <div class="mb-2">
+      <div class="flex justify-between mb-1">
+        <span class="mono text-xs" style="color: #7d8aa0; text-transform: uppercase;">${key}</span>
+        <span class="mono text-xs" style="color: var(--amber);">${val}%</span>
+      </div>
+      <div class="spec-bar">
+        <div class="spec-bar-fill" style="width: ${val}%;"></div>
+      </div>
+    </div>
+  `).join('');
+
+  const tags = drone.tags.map(t => `<span class="tag">${t}</span>`).join('');
+
+  div.innerHTML = `
+    <!-- Drone visualizer -->
+    <div class="drone-viz h-32 mb-4 relative">
+      <div class="reticle" style="opacity:0.6;"></div>
+      <!-- Type-based SVG -->
+      ${getDroneSVG(drone.type)}
+      <div class="absolute bottom-2 left-3">
+        <span class="mono text-xs" style="color: rgba(59,130,246,0.5); font-size: 9px;">${drone.image_label}</span>
+      </div>
+      <div class="absolute top-2 right-3">
+        <span class="status-badge ${statusClass(drone.status)}">
+          <span class="pulse-dot ${drone.status === 'active' ? 'green' : 'amber'}" style="width:6px;height:6px;"></span>
+          ${statusLabel(drone.status)}
+        </span>
+      </div>
+    </div>
+
+    <!-- Header -->
+    <div class="flex items-start justify-between mb-1">
+      <div>
+        <h3 class="display text-2xl font-black" style="color: #fff; font-weight: 900; letter-spacing: 0.05em;">${drone.name}</h3>
+        <p class="text-sm" style="color: #7d8aa0;">${drone.subtitle}</p>
+      </div>
+      <div class="mono text-xs text-right" style="color: var(--text-dim);">
+        <div style="color: var(--amber);">${drone.specs.endurance}</div>
+        <div>endurance</div>
+      </div>
+    </div>
+
+    <p class="text-sm mb-4 leading-relaxed" style="color: #a8b4c4;">${drone.tagline}</p>
+
+    <!-- Key Specs -->
+    <div class="grid grid-cols-2 gap-2 mb-4 p-3" style="background: var(--surface2); border: 1px solid var(--border);">
+      <div>
+        <div class="mono text-xs" style="color: #7d8aa0;">CEILING</div>
+        <div class="mono text-sm" style="color: var(--amber);">${drone.specs.ceiling}</div>
+      </div>
+      <div>
+        <div class="mono text-xs" style="color: #7d8aa0;">RANGE</div>
+        <div class="mono text-sm" style="color: var(--amber);">${drone.specs.range}</div>
+      </div>
+      <div>
+        <div class="mono text-xs" style="color: #7d8aa0;">PAYLOAD</div>
+        <div class="mono text-sm" style="color: var(--amber);">${drone.specs.payload}</div>
+      </div>
+      <div>
+        <div class="mono text-xs" style="color: #7d8aa0;">SPEED</div>
+        <div class="mono text-sm" style="color: var(--amber);">${drone.specs.cruise_speed}</div>
+      </div>
+    </div>
+
+    <!-- Ratings -->
+    <div class="mb-4">
+      ${ratingBars}
+    </div>
+
+    <!-- Tags -->
+    <div class="flex flex-wrap gap-2 mb-4">${tags}</div>
+
+    <!-- CTA -->
+    <div style="border-top: 1px solid var(--border); padding-top: 12px; margin-top: auto;">
+      <div class="flex items-center justify-between">
+        <span class="mono text-xs" style="color: #7d8aa0;">${drone.type.toUpperCase()} PLATFORM</span>
+        <span style="color: var(--amber); font-size: 13px; font-weight: 600; letter-spacing: 0.05em; font-family: 'Barlow Condensed', sans-serif;">VIEW FULL SPECS &rarr;</span>
+      </div>
+    </div>
+  `;
+  return div;
+}
+
+function getDroneSVG(type) {
+  if (type === 'fixed-wing') {
+    return `<svg viewBox="0 0 220 80" style="width: 70%; height: 70%; position: absolute;" fill="none" stroke="rgba(59,130,246,0.5)" stroke-width="1.2">
+      <ellipse cx="110" cy="40" rx="60" ry="7"/>
+      <polygon points="50,40 120,18 120,62" stroke-width="0.8"/>
+      <rect x="115" y="36" width="50" height="8" rx="2"/>
+      <polygon points="170,40 210,32 210,48" stroke-width="0.8"/>
+      <rect x="108" y="10" width="6" height="22" stroke-width="0.8"/>
+      <rect x="104" y="6" width="14" height="5" rx="1" fill="rgba(59,130,246,0.08)"/>
+      <circle cx="110" cy="40" r="4" fill="rgba(59,130,246,0.2)"/>
+    </svg>`;
+  }
+  if (type === 'vtol') {
+    return `<svg viewBox="0 0 160 120" style="width: 55%; height: 55%; position: absolute;" fill="none" stroke="rgba(59,130,246,0.5)" stroke-width="1.2">
+      <rect x="68" y="45" width="24" height="30" rx="3" fill="rgba(59,130,246,0.06)"/>
+      <line x1="30" y1="60" x2="130" y2="60"/>
+      <line x1="80" y1="30" x2="80" y2="90"/>
+      <circle cx="30" cy="60" r="10" stroke-width="0.8" fill="rgba(59,130,246,0.03)"/>
+      <circle cx="130" cy="60" r="10" stroke-width="0.8" fill="rgba(59,130,246,0.03)"/>
+      <circle cx="80" cy="30" r="10" stroke-width="0.8" fill="rgba(59,130,246,0.03)"/>
+      <circle cx="80" cy="90" r="10" stroke-width="0.8" fill="rgba(59,130,246,0.03)"/>
+      <circle cx="80" cy="60" r="6" fill="rgba(59,130,246,0.2)"/>
+    </svg>`;
+  }
+  if (type === 'rotary') {
+    return `<svg viewBox="0 0 120 120" style="width: 45%; height: 45%; position: absolute;" fill="none" stroke="rgba(59,130,246,0.5)" stroke-width="1.2">
+      <circle cx="60" cy="60" r="25" fill="rgba(59,130,246,0.05)"/>
+      <circle cx="60" cy="60" r="8" fill="rgba(59,130,246,0.2)"/>
+      <ellipse cx="60" cy="60" rx="45" ry="8" stroke-dasharray="4,3" stroke-width="0.8"/>
+      <line x1="60" y1="60" x2="60" y2="30"/>
+      <line x1="60" y1="60" x2="85" y2="75"/>
+      <line x1="60" y1="60" x2="35" y2="75"/>
+      <rect x="55" y="75" width="10" height="20" rx="2" fill="rgba(59,130,246,0.08)"/>
+    </svg>`;
+  }
+  return '';
+}
+
+// ── RENDER ALL CARDS ────────────────────────────────────────────
+function renderAllCards(filter = 'all') {
+  droneGrid.innerHTML = '';
+  const filtered = filter === 'all' ? DRONES : DRONES.filter(d => d.type === filter);
+  filtered.forEach((drone, i) => {
+    const card = renderDroneCard(drone);
+    card.style.animationDelay = `${i * 60}ms`;
+    droneGrid.appendChild(card);
+  });
+  // Trigger fade-ins
+  requestAnimationFrame(() => {
+    document.querySelectorAll('.fade-in').forEach(el => {
+      setTimeout(() => el.classList.add('visible'), 50);
+    });
+  });
+}
+
+// ── FILTER ────────────────────────────────────────────────────────
+function filterDrones(type) {
+  document.querySelectorAll('[id^="filter-"]').forEach(btn => {
+    btn.style.background = 'transparent';
+    btn.style.color = 'var(--amber)';
+  });
+  const activeBtn = document.getElementById(`filter-${type}`);
+  if (activeBtn) {
+    activeBtn.style.background = 'rgba(59,130,246,0.15)';
+  }
+  renderAllCards(type);
+}
+
+// ── MODAL ─────────────────────────────────────────────────────────
+function openModal(id) {
+  const drone = DRONES.find(d => d.id === id);
+  if (!drone) return;
+
+  const specRows = Object.entries(drone.specs).map(([k, v]) => `
+    <div class="spec-row">
+      <span class="mono text-xs" style="color: #7d8aa0; text-transform: uppercase; letter-spacing: 0.08em;">${k.replace(/_/g,' ')}</span>
+      <span class="mono text-sm" style="color: var(--amber);">${v}</span>
+    </div>
+  `).join('');
+
+  const ratingBars = Object.entries(drone.ratings).map(([key, val]) => `
+    <div class="mb-3">
+      <div class="flex justify-between mb-1">
+        <span class="mono text-xs" style="color: #7d8aa0; text-transform: uppercase;">${key}</span>
+        <span class="mono text-xs" style="color: var(--amber);">${val}%</span>
+      </div>
+      <div class="spec-bar">
+        <div class="spec-bar-fill" style="width: ${val}%;"></div>
+      </div>
+    </div>
+  `).join('');
+
+  const tags = drone.tags.map(t => `<span class="tag">${t}</span>`).join('');
+
+  modalContent.innerHTML = `
+    <!-- Modal header -->
+    <div class="p-6 border-b flex items-start justify-between" style="border-color: var(--border);">
+      <div>
+        <div class="flex items-center gap-3 mb-1">
+          <span class="status-badge ${statusClass(drone.status)}">
+            <span class="pulse-dot ${drone.status === 'active' ? 'green' : 'amber'}" style="width:6px;height:6px;"></span>
+            ${statusLabel(drone.status)}
+          </span>
+          <span class="mono text-xs" style="color: #7d8aa0;">${drone.type.toUpperCase()}</span>
+        </div>
+        <h2 class="display text-4xl font-black" style="color: #fff; font-weight: 900; letter-spacing: 0.05em;">${drone.name}</h2>
+        <p style="color: #7d8aa0; font-size: 14px;">${drone.subtitle}</p>
+      </div>
+      <button onclick="closeModalBtn()" style="color: #7d8aa0; font-size: 24px; background: none; border: none; cursor: pointer; line-height: 1; padding: 4px;">&times;</button>
+    </div>
+
+    <!-- Loading bar -->
+    <div style="height: 2px; background: linear-gradient(90deg, var(--amber-dim), var(--amber), var(--amber-dim));"></div>
+
+    <div class="p-6">
+      <!-- Drone viz -->
+      <div class="drone-viz h-40 mb-6 relative">
+        <div class="reticle"></div>
+        ${getDroneSVG(drone.type)}
+        <div class="absolute bottom-3 left-4 mono text-xs" style="color: rgba(59,130,246,0.5); font-size: 9px; letter-spacing: 0.1em;">${drone.image_label} // CLASSIFIED RENDER</div>
+      </div>
+
+      <!-- Description -->
+      <p class="mb-6 leading-relaxed" style="color: #a8b4c4; font-size: 15px;">${drone.desc}</p>
+
+      <!-- Tags -->
+      <div class="flex flex-wrap gap-2 mb-6">${tags}</div>
+
+      <!-- Two columns -->
+      <div class="grid grid-cols-1 gap-6" style="grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));">
+        <!-- Specs -->
+        <div>
+          <div class="flex items-center gap-2 mb-3">
+            <div class="w-4 h-px" style="background: var(--amber);"></div>
+            <span class="mono text-xs tracking-widest" style="color: var(--amber);">TECHNICAL SPECIFICATIONS</span>
+          </div>
+          <div style="background: var(--surface2); border: 1px solid var(--border); padding: 16px;">
+            ${specRows}
+          </div>
+        </div>
+
+        <!-- Ratings -->
+        <div>
+          <div class="flex items-center gap-2 mb-3">
+            <div class="w-4 h-px" style="background: var(--amber);"></div>
+            <span class="mono text-xs tracking-widest" style="color: var(--amber);">CAPABILITY RATINGS</span>
+          </div>
+          <div style="background: var(--surface2); border: 1px solid var(--border); padding: 16px;">
+            ${ratingBars}
+          </div>
+
+          <div class="mt-4 p-3" style="background: rgba(59,130,246,0.05); border: 1px solid rgba(59,130,246,0.2);">
+            <div class="mono text-xs mb-2" style="color: var(--amber);">RECOMMENDED MISSIONS</div>
+            <div class="text-sm" style="color: #a8b4c4;">${drone.missions.map(m => m.replace(/-/g,' ').toUpperCase()).join(' / ')}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CTA -->
+      <div class="mt-6 flex gap-3 flex-wrap">
+        <button class="btn-primary" onclick="closeModalBtn(); scrollToMatcher();">RUN MISSION MATCH</button>
+        <button class="btn-secondary" onclick="closeModalBtn()">CLOSE</button>
+      </div>
+    </div>
+  `;
+
+  droneModal.classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeModal(e) {
+  if (e.target === droneModal) closeModalBtn();
+}
+function closeModalBtn() {
+  droneModal.classList.remove('open');
+  document.body.style.overflow = '';
+}
+
+// ── FORM INDICATOR ─────────────────────────────────────────────
+function updateFormIndicator() {
+  const fields = ['mission-type','altitude','endurance','environment','payload','budget'];
+  const filled = fields.filter(id => document.getElementById(id).value !== '').length;
+  const pct = Math.round((filled / fields.length) * 100);
+  document.getElementById('form-indicator').style.width = pct + '%';
+  const status = document.getElementById('fields-status');
+  if (pct === 100) {
+    status.textContent = 'ALL PARAMETERS LOADED -- READY FOR ANALYSIS';
+    status.style.color = 'var(--green)';
+  } else {
+    status.textContent = `${filled}/${fields.length} PARAMETERS LOADED`;
+    status.style.color = 'var(--text-dim)';
+  }
+}
+
+// ── MISSION MATCHER ────────────────────────────────────────────
+function runMatcher() {
+  const missionType = document.getElementById('mission-type').value;
+  const altitude = document.getElementById('altitude').value;
+  const endurance = document.getElementById('endurance').value;
+  const environment = document.getElementById('environment').value;
+  const payload = document.getElementById('payload').value;
+  const budget = document.getElementById('budget').value;
+
+  if (!missionType || !altitude || !endurance || !environment || !payload || !budget) {
+    document.getElementById('fields-status').textContent = 'ERROR: FILL ALL PARAMETERS BEFORE RUNNING ANALYSIS';
+    document.getElementById('fields-status').style.color = '#ef4444';
+    setTimeout(() => updateFormIndicator(), 2000);
+    return;
+  }
+
+  // Score each drone
+  const scored = DRONES.map(d => {
+    let score = 0;
+    if (d.missions.includes(missionType)) score += 30;
+    if (d.altitudes.includes(altitude)) score += 25;
+    if (d.endurance_tier.includes(endurance)) score += 20;
+    if (d.environments.includes(environment)) score += 10;
+    if (d.payloads.includes(payload)) score += 10;
+    if (d.budget_tiers.includes(budget)) score += 5;
+    return { drone: d, score };
+  }).filter(s => s.score > 0).sort((a,b) => b.score - a.score);
+
+  resultsList.innerHTML = '';
+  matcherResults.classList.remove('hidden');
+
+  if (scored.length === 0) {
+    resultsList.innerHTML = `<div class="p-6 text-center" style="background: var(--surface); border: 1px solid var(--border);">
+      <span class="mono text-sm" style="color: #ef4444;">NO MATCHING PLATFORMS FOUND FOR GIVEN PARAMETERS -- ADJUST REQUIREMENTS</span>
+    </div>`;
+    return;
+  }
+
+  scored.forEach((item, i) => {
+    const d = item.drone;
+    const pct = Math.min(100, item.score);
+    const rankColors = ['#3b82f6', '#a8b4c4', '#cd7f32'];
+    const rankColor = rankColors[i] || '#7d8aa0';
+    const rankLabel = i === 0 ? 'PRIMARY RECOMMENDATION' : i === 1 ? 'SECONDARY OPTION' : 'ALTERNATE PLATFORM';
+
+    const div = document.createElement('div');
+    div.className = 'rec-card p-5';
+    div.style.animationDelay = `${i * 150}ms`;
+    div.innerHTML = `
+      <div class="flex items-start gap-4">
+        <!-- Score ring -->
+        <div class="score-ring" style="background: rgba(59,130,246,0.08); border: 2px solid ${rankColor}; color: ${rankColor};">
+          ${pct}%
+        </div>
+
+        <!-- Info -->
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center gap-3 mb-1 flex-wrap">
+            <span class="mono text-xs" style="color: ${rankColor};">${rankLabel}</span>
+            <span class="status-badge ${statusClass(d.status)}">
+              <span class="pulse-dot ${d.status === 'active' ? 'green' : 'amber'}" style="width:6px;height:6px;"></span>
+              ${statusLabel(d.status)}
+            </span>
+          </div>
+          <div class="flex items-center gap-3 mb-1">
+            <h3 class="display text-2xl font-black" style="color: #fff; font-weight: 900;">${d.name}</h3>
+            <span style="color: #7d8aa0; font-size: 13px;">${d.subtitle}</span>
+          </div>
+          <p class="text-sm mb-3" style="color: #a8b4c4; max-width: 480px;">${d.desc.substring(0,160)}...</p>
+          <!-- Match reasons -->
+          <div class="flex flex-wrap gap-2 mb-3">
+            ${d.missions.includes(missionType) ? `<span class="tag">MISSION MATCH</span>` : ''}
+            ${d.altitudes.includes(altitude) ? `<span class="tag">ALTITUDE MATCH</span>` : ''}
+            ${d.endurance_tier.includes(endurance) ? `<span class="tag">ENDURANCE MATCH</span>` : ''}
+            ${d.payloads.includes(payload) ? `<span class="tag">PAYLOAD MATCH</span>` : ''}
+          </div>
+          <!-- Quick specs -->
+          <div class="flex items-center gap-6 flex-wrap">
+            <div><span class="mono text-xs" style="color: #7d8aa0;">ENDURANCE: </span><span class="mono text-xs" style="color: var(--amber);">${d.specs.endurance}</span></div>
+            <div><span class="mono text-xs" style="color: #7d8aa0;">CEILING: </span><span class="mono text-xs" style="color: var(--amber);">${d.specs.ceiling}</span></div>
+            <div><span class="mono text-xs" style="color: #7d8aa0;">PAYLOAD: </span><span class="mono text-xs" style="color: var(--amber);">${d.specs.payload}</span></div>
+            <div><span class="mono text-xs" style="color: #7d8aa0;">SENSORS: </span><span class="mono text-xs" style="color: var(--amber);">${d.specs.sensors}</span></div>
+          </div>
+        </div>
+
+        <!-- Action -->
+        <button class="btn-secondary hide-mobile" style="flex-shrink:0;" onclick="openModal('${d.id}')">VIEW SPECS</button>
+      </div>
+    `;
+    resultsList.appendChild(div);
+  });
+
+  // Scroll to results
+  setTimeout(() => {
+    document.getElementById('matcher-results').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, 200);
+}
+
+// ── SCROLL HELPERS ────────────────────────────────────────────────
+function scrollToCatalog() {
+  document.getElementById('catalog').scrollIntoView({ behavior: 'smooth' });
+}
+function scrollToMatcher() {
+  document.getElementById('matcher').scrollIntoView({ behavior: 'smooth' });
+}
+
+// ── INTERSECTION OBSERVER FOR FADE-INS ──────────────────────────
+const observer = new IntersectionObserver((entries) => {
+  entries.forEach(entry => {
+    if (entry.isIntersecting) {
+      entry.target.classList.add('visible');
+    }
+  });
+}, { threshold: 0.1 });
+
+// ── INIT ─────────────────────────────────────────────────────────
+renderAllCards();
+filterDrones('all');
+
+// Observe section headers
+document.querySelectorAll('.fade-in').forEach(el => observer.observe(el));
+
+// Keyboard close modal
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeModalBtn();
+});
+</script>
+</body>
+</html>
